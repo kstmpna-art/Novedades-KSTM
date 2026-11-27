@@ -3,7 +3,7 @@ let servicioActivo = "KSTM";
 /* ================================================================
    CONFIGURACIÓN
 ================================================================ */
-const API_URL = "https://script.google.com/macros/s/AKfycbwaaHM5OzRnEzYoCJSpv9RgJfuPqW8iKGGzKkgiAm-Slo4CVMe_SxiBst5E55uaDiEN/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbw-LsSpxmdGEaAkiNZyi1WL3CX4S5K7VL5mMYj4CJZEYfgK7N6XxSm61RfKfDpg2qhkxA/exec";
 const LOGIN_API_URL = "https://script.google.com/macros/s/AKfycbxjzu92aPsuVqdsALPCrrz6kG1ARLPidZmk-HkKoTgWNp6spgsCwc1K4GCUK9UALdaatw/exec";
 /* Centro de Control — Capacidad Portuaria (web app externa embebida al pie de las zonas MOV_*) */
 const CAPACIDAD_PORT_URL = "https://script.google.com/macros/s/AKfycbz2qAu8I1REwIMw6YJd-Gx2IzqSmbeiJ03F6zTNjhw-32zRr-VzikFKVK1Ip0jHfJIx/exec";
@@ -303,7 +303,7 @@ var _SECCIONES_FASE1 = ["SAR","MAS","GC","ARA","PUERTOS","DRAGAS","REGATAS"];
 // TANDAS PROGRESIVAS — el resto se carga en orden, de a poco, sin bloquear el home.
 // Cada tanda que llega repinta el home y sus KPIs pasan de "…" a su número.
 var _TANDAS_SECCIONES = [
-  ["AVIACION","BUQUES","BUQUES_BANDERA"],
+  ["AVIACION","BUQUES","BUQUES_BANDERA","SOLICITUDES"],
   ["EJER.ARMAS","KSTM","RESERVA"],
   ["METANEROS","PBIP","PIR_95","VELEROS_OC"],
   ["NOVEDADES","VISITAS","MDA_SIBI"],
@@ -623,6 +623,7 @@ async function _cargarTanda(ids) {
 ================================================================ */
 function esc(s) { return String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 function uid() { return Math.random().toString(36).slice(2,9); }
+if (window.ChartDataLabels) { Chart.register('datalabels', ChartDataLabels); }
 function parseDate(s) {
   if (!s||typeof s!=="string") return null;
   const p = s.trim().split(/[\/\-]/);
@@ -3686,6 +3687,121 @@ function initVistaCompletaMasMap() {
   setTimeout(function() { map.invalidateSize(); }, 1000);
 }
 
+function solAnioSel(anio) {
+  // Toggle: al tocar el mismo año ya seleccionado, vuelve al total general
+  if (anio && window._solAnioSel === anio) { anio = ""; }
+  window._solAnioSel = anio;
+  var total = 0;
+  if (anio) { var arr = (window._solAniosSol || []).filter(function(x){ return String(x.anio) === String(anio); }); if (arr.length) total = arr[0].total; }
+  else total = (_solAniosSol || []).reduce(function(s,x){ return s + (x.total||0); }, 0);
+  // Solo actualiza la KPI de Anexo 2 (la de solicitudes totales la maneja bbFiltrar)
+  var kpiEl2 = document.getElementById("sol-kpi-anexo2");
+  if (kpiEl2) kpiEl2.textContent = Number(total || 0).toLocaleString("es-AR");
+}
+window.solAnioSel = solAnioSel;
+
+/* ── Filtros de Buques Infracción (bandera + año) sobre los charts ── */
+function bbFiltrar() {
+  if (!window._buquesCharts) return;
+
+  // Chart: Actas por año (filtra por bandera y/o año seleccionado)
+  var ch = window._buquesCharts.actasAnio;
+  if (ch) {
+    var dd = document.getElementById("bb-filtro-anio");
+    var db = document.getElementById("bb-filtro-bandera");
+    var anioSel = (dd && dd.value) || "";
+    var bandaSel = (db && db.value) || "";
+    var filasF = (window._bbFilasData || []).filter(function(f) {
+      if (!f || !f.datos) return false;
+      var banda = (f.datos[1] || "").toString().trim().toUpperCase();
+      var anio = (f.datos[3] || "").toString().trim();
+      if (bandaSel && banda !== bandaSel.toUpperCase()) return false;
+      if (anioSel && anio !== anioSel) return false;
+      return true;
+    });
+    var anioMap = {}, ordenAnios = [];
+    filasF.forEach(function(f) {
+      var a = (f.datos[3] || "").toString().trim();
+      if (!a) return;
+      if (!Object.prototype.hasOwnProperty.call(anioMap, a)) { anioMap[a] = 0; ordenAnios.push(a); }
+      anioMap[a]++;
+    });
+    var labels = ordenAnios.slice().sort();
+    var data = labels.map(function(a) { return anioMap[a] || 0; });
+    var coloresAnio = { "2010-2023": "#64748b", "2024": "#1d6fa4", "2025": "#16a34a", "2026": "#f59e0b" };
+    ch.data.labels = labels;
+    ch.data.datasets[0].data = data;
+    ch.data.datasets[0].backgroundColor = data.map(function(v, i) { return coloresAnio[labels[i]] || "#7c3aed"; });
+    ch.update();
+  }
+
+  // Chart: Top banderas (filtra por bandera seleccionada)
+  var ch2 = window._buquesCharts.topBanderas;
+  if (ch2) {
+    var db2 = document.getElementById("bb-filtro-bandera");
+    var bandaSel2 = (db2 && db2.value) || "";
+    var top = window._bbPorBandera || {};
+    var entries = Object.keys(top).map(function(b) { return [b, top[b]]; })
+      .sort(function(x, y) { return y[1] - x[1]; })
+      .slice(0, 10);
+    if (bandaSel2) entries = entries.filter(function(e) { return e[0] === bandaSel2; });
+    ch2.data.labels = entries.map(function(e) { return e[0]; });
+    ch2.data.datasets[0].data = entries.map(function(e) { return e[1]; });
+    ch2.data.datasets[0].backgroundColor = entries.map(function(e, i) { return ["#1d6fa4","#dc2626","#f59e0b","#16a34a","#7c3aed","#ea580c","#0891b2","#be185d","#4f46e5","#64748b"][i % 10]; });
+    ch2.update();
+  }
+
+  // KPI total de solicitudes (interactivo: se actualiza con banda o tipo seleccionado)
+  var kpiSol = document.getElementById("sol-kpi-valor");
+  if (kpiSol) {
+    var dbt3 = document.getElementById("sol-filtro-tipo");
+    var tipoSel3 = (dbt3 && dbt3.value) || "";
+    var db3b = document.getElementById("sol-filtro-bandera");
+    var bandaSel3b = (db3b && db3b.value) || "";
+    var solKpiTotal = 0;
+    if (tipoSel3) { var t3 = (window._solRes && window._solRes.tipos || []).filter(function(t){ return t.n === tipoSel3; })[0]; if (t3) solKpiTotal = t3.c || 0; }
+    else if (bandaSel3b) { var b3 = (window._solRes && window._solRes.banderas || []).filter(function(b){ return b.n === bandaSel3b; })[0]; if (b3) solKpiTotal = b3.c || 0; }
+    else solKpiTotal = (window._solRes && window._solRes.total) || 0;
+    kpiSol.textContent = Number(solKpiTotal).toLocaleString("es-AR");
+  }
+
+  // Chart: Solicitudes por bandera (filtra por bandera seleccionada)
+  var ch3 = window._buquesCharts.solBanderas;
+  if (ch3) {
+    var db3 = document.getElementById("sol-filtro-bandera");
+    var bandaSel3 = (db3 && db3.value) || "";
+    var solBands = (window._solRes && window._solRes.banderas) ? (window._solRes.banderas || []).slice() : [];
+    var solTop = solBands.slice().sort(function(x, y) { return (y.c || 0) - (x.c || 0); }).slice(0, 10);
+    var solFilt = bandaSel3 ? solBands.filter(function(b) { return b.n === bandaSel3; }) : solTop;
+    ch3.data.labels = solFilt.map(function(b) { return b.n; });
+    ch3.data.datasets[0].data = solFilt.map(function(b) { return b.c; });
+    ch3.data.datasets[0].backgroundColor = solFilt.map(function(b, i) { return ["#1d6fa4","#dc2626","#f59e0b","#16a34a","#7c3aed","#ea580c","#0891b2","#be185d","#4f46e5","#64748b"][i % 10]; });
+    ch3.update();
+  }
+
+  // Chart: Solicitudes por tipo (filtra por tipo seleccionado)
+  var ch4 = window._buquesCharts.solTipos;
+  if (ch4) {
+    var dbt = document.getElementById("sol-filtro-tipo");
+    var tipoSel = (dbt && dbt.value) || "";
+    var tipos = (window._solRes && window._solRes.tipos) ? (window._solRes.tipos || []).slice() : [];
+    var tiposF;
+    if (bandaSel3) {
+      var bandInfo = (window._solPorBT || []).filter(function(b){ return b.n === bandaSel3; })[0];
+      var bTipos = bandInfo ? bandInfo.tipos : [];
+      tiposF = tipoSel ? bTipos.filter(function(t){ return t.n === tipoSel; }) : bTipos;
+    } else if (tipoSel) {
+      tiposF = tipos.filter(function(t) { return t.n === tipoSel; });
+    } else {
+      tiposF = tipos.slice().sort(function(x, y) { return (y.c || 0) - (x.c || 0); }).slice(0, 10);
+    }
+    ch4.data.labels = tiposF.map(function(t) { return t.n; });
+    ch4.data.datasets[0].data = tiposF.map(function(t) { return t.c; });
+    ch4.data.datasets[0].backgroundColor = "#16a34a";
+    ch4.update();
+  }
+}
+
 /* ================================================================
    RENDER SECCIÓN
 =============================================================== */
@@ -4715,6 +4831,7 @@ function renderSeccion(sec) {
     }
     var _bbFilas = (_bbSec && _bbSec.filas) ? _bbSec.filas.filter(function(f){ return f && f.tipo === "fila"; }) : [];
     var _bbTotal = _bbFilas.length;
+    window._bbFilasData = _bbFilas;
 
     // Agrupar por bandera
     var _bbPorBandera = {};
@@ -4724,6 +4841,7 @@ function renderSeccion(sec) {
     });
     var _bbBandEntries = Object.entries(_bbPorBandera).sort(function(a,b){ return b[1]-a[1]; });
     var _bbAllBands = _bbBandEntries.map(function(e){ return e[0]; });
+    window._bbPorBandera = _bbPorBandera;
 
     // Agrupar por año
     var _bbPorAnio = {};
@@ -4735,7 +4853,8 @@ function renderSeccion(sec) {
     var _bbAllAnios = _bbAnioEntries.map(function(e){ return e[0]; });
 
     var _c1="cbb-"+uid(),_c2="cbr-"+uid(),_c3="cbg-"+uid();
-    var _c4="cbbx-"+uid(),_c5="cbrx-"+uid(),_c6="cbgx-"+uid();
+    var _c5="cbrx-"+uid(),_c6="cbgx-"+uid();
+    var _c7="csb-"+uid(),_c8="cst-"+uid();
     var h='<div class="tbl-wrap"><table class="pna-table"><tr><th>BUQUES</th><th>2010-2023</th><th>2024</th><th>2025</th><th>2026</th><th>TOTAL</th></tr>';
     _rows.forEach(function(f){h+='<tr><td class="dep">'+esc(f.datos[0]||"")+'</td>'+f.datos.slice(1).map(function(v){return'<td>'+esc(v)+'</td>';}).join("")+'</tr>';});
     h+='</table></div>';
@@ -4746,7 +4865,8 @@ function renderSeccion(sec) {
       '<div class="buques-kpi"><div class="kpi-val" style="color:var(--gold);font-size:22px">'+_rTot+'</div><div class="kpi-lbl">💵 Monto recaudado</div></div>'+
       '<div class="buques-kpi"><div class="kpi-val" style="color:#7c3aed">'+_bbTotal+'</div><div class="kpi-lbl">🏳️ Actas x Bandera</div></div>'+
     '</div>'+
-    '<div class="buques-charts-grid">'+
+    '<div class="bloque-sub">📋 ACTAS</div>';
+    h+='<div class="buques-charts-grid">'+
       '<div class="buques-chart-card"><div class="chart-title">📊 Evolución por año</div><div class="chart-wrap"><canvas id="'+_c1+'"></canvas></div></div>'+
       '<div class="buques-chart-card"><div class="chart-title">💰 Recaudación por año</div><div class="chart-wrap"><canvas id="'+_c2+'"></canvas></div></div>'+
       '<div class="buques-chart-card"><div class="chart-title">📈 Cobrado</div>'+
@@ -4780,114 +4900,178 @@ function renderSeccion(sec) {
       h += '</div>';
 
       h += '<div class="buques-charts-grid" style="margin-top:4px">'+
-        '<div class="buques-chart-card"><div class="chart-title">🌍 Distribución por bandera</div><div class="chart-wrap"><canvas id="'+_c4+'"></canvas></div></div>'+
         '<div class="buques-chart-card"><div class="chart-title">📊 Actas por año</div><div class="chart-wrap"><canvas id="'+_c5+'"></canvas></div></div>'+
         '<div class="buques-chart-card"><div class="chart-title">🏳️ Top banderas</div><div class="chart-wrap"><canvas id="'+_c6+'"></canvas></div></div>'+
       '</div>';
     }
 
-    setTimeout(function(){
-      if(!window._buquesCharts) window._buquesCharts=[];
-      if(window._buquesCharts.length){try{window._buquesCharts.forEach(function(c){c.destroy();});}catch(e){}window._buquesCharts=[];}
-      var _labels=["2010-2023","2024","2025","2026"];
-      function _gv(r){if(!r)return[0,0,0,0];return[0,1,2,3].map(function(i){return _num(r[i]);});}
-      var e1=document.getElementById(_c1);
-      if(e1){window._buquesCharts.push(new Chart(e1,{type:"bar",data:{labels:_labels,datasets:[{label:"Actas realizadas",data:_gv(_actas),backgroundColor:"rgba(29,111,164,0.75)",borderRadius:2},{label:"Multas cobradas",data:_gv(_multas),backgroundColor:"rgba(26,149,96,0.75)",borderRadius:2},{label:"Sumarios s/cobrar",data:_gv(_sumarios),backgroundColor:"rgba(192,57,43,0.75)",borderRadius:2}]},options:{responsive:true,maintainAspectRatio:false,animation:{y:{duration:1200,from:0,easing:"easeOutQuart"}},plugins:{legend:{labels:{font:{size:12,family:"\'DM Sans\',sans-serif"},boxWidth:10,padding:6}}},scales:{y:{beginAtZero:true,grid:{color:"rgba(0,0,0,0.05)"},ticks:{font:{size:12}}},x:{grid:{display:false},ticks:{font:{size:12}}}}}}));}
-      var e2=document.getElementById(_c2);
-      if(e2){window._buquesCharts.push(new Chart(e2,{type:"bar",data:{labels:_labels,datasets:[{label:"Recaudación",data:_gv(_recaud),backgroundColor:"rgba(200,151,42,0.8)",borderRadius:2}]},options:{responsive:true,maintainAspectRatio:false,animation:{y:{duration:1200,from:0,easing:"easeOutQuart"}},plugins:{legend:{display:false},tooltip:{callbacks:{label:function(ctx){return"$"+Number(ctx.raw).toLocaleString("es-AR");}}}},scales:{y:{beginAtZero:true,grid:{color:"rgba(0,0,0,0.05)"},ticks:{font:{size:12},callback:function(v){return"$"+Number(v).toLocaleString("es-AR");}}},x:{grid:{display:false},ticks:{font:{size:12}}}}}}));}
-      var e3=document.getElementById(_c3);
-      if(e3){window._buquesCharts.push(new Chart(e3,{type:"doughnut",data:{datasets:[{data:[_efecto,100-_efecto],backgroundColor:["#1a9560","#edf2f7"],borderWidth:0,cutout:"65%"}]},options:{responsive:true,maintainAspectRatio:false,animation:{animateRotate:true,duration:1000,easing:"easeOutQuart"},plugins:{legend:{display:false},tooltip:{enabled:false}}}}));}
-
-      // ── Gráficos por bandera (con filtros) ──
-      if (_bbTotal > 0) {
-        var _bbAllData = _bbFilas.map(function(f){
-          return { nombre: (f.datos[0]||"").toString().trim(), bandera: (f.datos[1]||"SD").toString().trim().toUpperCase() || "SD", tipo: (f.datos[2]||"").toString().trim(), anio: (f.datos[3]||"").toString().trim() };
-        });
-
-        function bbFiltrar() {
-          var fBand = (document.getElementById("bb-filtro-bandera") || {}).value || "";
-          var fAnio = (document.getElementById("bb-filtro-anio") || {}).value || "";
-          var filtrados = _bbAllData.filter(function(d){
-            if (fBand && d.bandera !== fBand) return false;
-            if (fAnio && d.anio !== fAnio) return false;
-            return true;
-          });
-
-          // Actualizar contador
-          var cntEl = document.getElementById("bb-filtro-contador");
-          if (cntEl) cntEl.textContent = filtrados.length + " actas";
-
-          // Recalcular agrupaciones
-          var pBand = {}, pAnio = {};
-          filtrados.forEach(function(d){
-            pBand[d.bandera] = (pBand[d.bandera] || 0) + 1;
-            if (d.anio) pAnio[d.anio] = (pAnio[d.anio] || 0) + 1;
-          });
-          var bandEntries = Object.entries(pBand).sort(function(a,b){ return b[1]-a[1]; });
-          var anioEntries = Object.entries(pAnio).sort(function(a,b){ return a[0]-b[0]; });
-          var top10 = bandEntries.slice(0, 10);
-          var otros = bandEntries.slice(10).reduce(function(s,e){ return s+e[1]; }, 0);
-
-          // Actualizar donut
-          var ch4 = window._buquesCharts[3];
-          if (ch4) {
-            var dLabels = top10.map(function(e){ return e[0]; });
-            var dData = top10.map(function(e){ return e[1]; });
-            if (otros > 0) { dLabels.push("Otros"); dData.push(otros); }
-            ch4.data.labels = dLabels;
-            ch4.data.datasets[0].data = dData;
-            ch4.data.datasets[0].backgroundColor = _bbColors.slice(0, dLabels.length);
-            ch4.update();
-          }
-
-          // Actualizar barras por año
-          var ch5 = window._buquesCharts[4];
-          if (ch5) {
-            ch5.data.labels = anioEntries.map(function(e){ return e[0]; });
-            ch5.data.datasets[0].data = anioEntries.map(function(e){ return e[1]; });
-            ch5.data.datasets[0].backgroundColor = anioEntries.map(function(e){ return _getAnioColor(e[0]); });
-            ch5.update();
-          }
-
-          // Actualizar barras horizontales
-          var ch6 = window._buquesCharts[5];
-          if (ch6) {
-            ch6.data.labels = top10.map(function(e){ return e[0]; });
-            ch6.data.datasets[0].data = top10.map(function(e){ return e[1]; });
-            ch6.data.datasets[0].backgroundColor = _bbColors.slice(0, top10.length);
-            ch6.update();
+        //  SOLICITUDES: resumen por TIPO y BANDERA (secciÃ³n "solo datos") 
+        var _solRes = null;
+        if (typeof datosGlobales !== 'undefined' && datosGlobales.secciones) {
+          var _solSec = datosGlobales.secciones.find(function(s){ return s.id === "SOLICITUDES"; });
+          if (_solSec && _solSec.filas) {
+            for (var _si = 0; _si < _solSec.filas.length; _si++) {
+              var _sf = _solSec.filas[_si];
+              if (_sf && _sf.tipo === "solicitudes_resumen" && _sf.datos) { _solRes = _sf.datos; window._solRes = _solRes; break; }
+            }
           }
         }
-        window.bbFiltrar = bbFiltrar;
+        llamarAPI("obtenerDetalleSolicitudes").then(function(res){ var det = (res && res.filas) || []; var porB = {}; det.forEach(function(r){ var b = String(r.bandera || "").trim().toUpperCase(); var t = String(r.tipo || "").trim(); if (!b || !t) return; if (!porB[b]) porB[b] = {}; if (!porB[b][t]) porB[b][t] = 0; porB[b][t]++; }); var arrB = []; Object.keys(porB).forEach(function(b){ var ts = Object.keys(porB[b]).map(function(t){ return { n: t, c: porB[b][t] }; }); var tot = ts.reduce(function(s,x){ return s + (x.c || 0); }, 0); arrB.push({ n: b, c: tot, tipos: ts }); }); window._solPorBT = arrB; }).catch(function(){});
+        if (_solRes && ((_solRes.banderas && _solRes.banderas.length) || (_solRes.tipos && _solRes.tipos.length))) {
+          window._solAniosSol = (Array.isArray(_solRes.anios) ? _solRes.anios : []).map(function(x){ return { anio: String(x.anio || ""), total: Number(x.total) || 0 }; }).sort(function(a,b){ return a.anio < b.anio ? -1 : (a.anio > b.anio ? 1 : 0); });
+          var _aniosSol = [];
+          (window._solAniosSol || []).forEach(function(x) { var a = String(x.anio || ""); if (a && _aniosSol.indexOf(a) < 0) _aniosSol.push(a); });
+          _aniosSol.sort();
+          var _btnsAnio = "";
+          for (var _ai = 0; _ai < _aniosSol.length; _ai++) { var _ay = _aniosSol[_ai]; _btnsAnio += '<button type="button" class="sol-anio-btn" data-anio="'+_ay+'" onclick="solAnioSel(\''+_ay+'\')" style="padding:4px 10px;border-radius:5px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid #d8e2ef;background:#fff;color:var(--text);font-family:Outfit,sans-serif;">'+_ay+'</button>'; }
+          h += '<div class="buques-kpi-grid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px">';
+          h += '<div class="buques-kpi" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:80px;"><div class="kpi-val" id="sol-kpi-valor" style="color:var(--navy);font-size:26px;">'+(_solRes.total || 0)+'</div><div class="kpi-lbl">📋 Solicitudes totales</div></div>';
+          h += '<div class="buques-kpi" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:80px;"><div class="kpi-val" id="sol-kpi-anexo2" style="color:var(--amber);font-size:26px;">'+((_solAniosSol||[]).reduce(function(s,x){return s+(x.total||0);},0))+'</div><div class="kpi-lbl">📄 Total Declaraciones Anexo 2</div><div id="sol-anios" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0;">'+_btnsAnio+'</div></div>';
+          h += '</div>';
+          h += '<div id="sol-filtros" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 6px;padding:8px 12px;background:var(--gray-100);border-radius:var(--radius);border:1px solid var(--gray-200)">';
+          h += '<span style="font-size:11px;font-weight:700;color:var(--text-lt);text-transform:uppercase;letter-spacing:.5px;">🔍 Filtrar por bandera:</span>';
+          h += '<select id="sol-filtro-bandera" onchange="bbFiltrar()" style="padding:4px 8px;border:1px solid var(--gray-300);border-radius:6px;font-size:11px;font-family:inherit;background:#fff;cursor:pointer;">';
+          h += '<option value="">Todas las banderas ('+(_solRes.banderas ? _solRes.banderas.length : 0)+')</option>';
+          (_solRes.banderas || []).forEach(function(b){ h += '<option value="'+esc(b.n)+'">'+esc(b.n)+' ('+b.c+')</option>'; });
+          h += '</select>';
+          h += '<select id="sol-filtro-tipo" onchange="bbFiltrar()" style="padding:4px 8px;border:1px solid var(--gray-300);border-radius:6px;font-size:11px;font-family:inherit;background:#fff;cursor:pointer;">';
+          h += '<option value="">Todos los tipos</option>';
+          (_solRes.tipos || []).forEach(function(t){ h += '<option value="'+esc(t.n)+'">'+esc(t.n)+' ('+t.c+')</option>'; });
+          h += '</select>';
+          h += '</div>';
+          h += '<div class="buques-charts-grid" style="margin-top:4px;grid-template-columns:1fr 1fr;">'+
+            '<div class="buques-chart-card"><div class="chart-title"> Solicitudes - Top 10 por bandera</div><div class="chart-wrap"><canvas id="'+_c7+'"></canvas></div></div>'+
+            '<div class="buques-chart-card"><div class="chart-title"> Solicitudes - Top 10 por tipo</div><div class="chart-wrap"><canvas id="'+_c8+'"></canvas></div></div>'+
+          '</div>';
+        }
+        if (typeof bbFiltrar === "function") window.bbFiltrar = bbFiltrar;
 
-        // Donut por bandera
-        var e4 = document.getElementById(_c4);
-        if (e4) {
-          var _donutLabels = _bbAllBands.slice(0, 10);
-          var _donutData = _donutLabels.map(function(b){ return _bbPorBandera[b]; });
-          var _donutOtros = _bbAllBands.slice(10).reduce(function(s,b){ return s + _bbPorBandera[b]; }, 0);
-          if (_donutOtros > 0) { _donutLabels.push("Otros"); _donutData.push(_donutOtros); }
-          var _donutColors = _bbColors.slice(0, _donutLabels.length);
-          window._buquesCharts.push(new Chart(e4, {type:"doughnut", data:{labels:_donutLabels, datasets:[{data:_donutData, backgroundColor:_donutColors, borderWidth:2, borderColor:"#fff", cutout:"55%"}]}, options:{responsive:true, maintainAspectRatio:false, animation:{animateRotate:true, duration:1000}, plugins:{legend:{position:"right", labels:{font:{size:11, family:"'DM Sans',sans-serif"}, boxWidth:12, padding:4}}, tooltip:{callbacks:{label:function(ctx){ var total = ctx.dataset.data.reduce(function(a,b){return a+b;},0); var pct = Math.round(ctx.raw/total*100); return ctx.label+": "+ctx.raw+" ("+pct+"%)"; }}}}, onClick:function(evt,elements){ if(elements.length>0){ var ch=window._buquesCharts[3]; var curLabels=ch?ch.data.labels:[]; var idx=elements[0].index; var sel=(curLabels[idx]||""); if(sel==="Otros")sel=""; var dd=document.getElementById("bb-filtro-bandera"); if(!dd)return; dd.value=(dd.value===sel)?"":sel; bbFiltrar(); }}}}));
-        }
-        // Barras por año (colores diferenciados)
-        var e5 = document.getElementById(_c5);
-        if (e5) {
-          var _anioLabels = _bbAnioEntries.map(function(e){ return e[0]; });
-          var _anioData = _bbAnioEntries.map(function(e){ return e[1]; });
-          var _anioColores = _bbAnioEntries.map(function(e){ return _getAnioColor(e[0]); });
-          window._buquesCharts.push(new Chart(e5, {type:"bar", data:{labels:_anioLabels, datasets:[{label:"Actas", data:_anioData, backgroundColor:_anioColores, borderRadius:4}]}, options:{responsive:true, maintainAspectRatio:false, animation:{y:{duration:1200, from:0, easing:"easeOutQuart"}}, plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true, grid:{color:"rgba(0,0,0,0.05)"}, ticks:{font:{size:12}, stepSize:1}}, x:{grid:{display:false}, ticks:{font:{size:12}}}}, onClick:function(evt,elements){ if(elements.length>0){ var ch=window._buquesCharts[4]; var curLabels=ch?ch.data.labels:[]; var idx=elements[0].index; var sel=curLabels[idx]||""; var dd=document.getElementById("bb-filtro-anio"); if(!dd)return; dd.value=(dd.value===sel)?"":sel; bbFiltrar(); }}}}));
-        }
-        // Barras horizontales top banderas
-        var e6 = document.getElementById(_c6);
-        if (e6) {
-          var _hLabels = _bbAllBands.slice(0,10);
-          var _hData = _hLabels.map(function(b){ return _bbPorBandera[b]; });
-          var _hColors = _bbColors.slice(0, _hLabels.length);
-          window._buquesCharts.push(new Chart(e6, {type:"bar", data:{labels:_hLabels, datasets:[{label:"Actas", data:_hData, backgroundColor:_hColors, borderRadius:4}]}, options:{indexAxis:"y", responsive:true, maintainAspectRatio:false, animation:{x:{duration:1200, from:0, easing:"easeOutQuart"}}, plugins:{legend:{display:false}}, scales:{x:{beginAtZero:true, grid:{color:"rgba(0,0,0,0.05)"}, ticks:{font:{size:11}, stepSize:1}}, y:{grid:{display:false}, ticks:{font:{size:11, weight:"bold"}}}}, onClick:function(evt,elements){ if(elements.length>0){ var ch=window._buquesCharts[5]; var curLabels=ch?ch.data.labels:[]; var idx=elements[0].index; var sel=curLabels[idx]||""; var dd=document.getElementById("bb-filtro-bandera"); if(!dd)return; dd.value=(dd.value===sel)?"":sel; bbFiltrar(); }}}}));
-        }
-      }
-    },150);
+      setTimeout(function(){
+        try {
+          if (!window._buquesCharts) window._buquesCharts = {};
+          var _serie = function(arr, tot){ var a = (arr || []).slice(0, 4); while (a.length < 4) a.push(0); var any = a.some(function(v){ return v > 0; }); return any ? a : [tot, tot, tot, tot]; };
+          var _nA = function(v){ return parseFloat(String(v === undefined || v === null ? "0" : v).replace(/[$.]/g, "").replace(",", ".")) || 0; };
+          var e1 = document.getElementById(_c1);
+          if (e1) {
+            var _actasA = (_actas || []).slice(0,4).map(_nA);
+            var _multasA = (_multas || []).slice(0,4).map(_nA);
+            var _sumasA = (_sumarios || []).slice(0,4).map(_nA);
+            var _aTotN = _nA(_actas && _actas[4]), _mTotN = _nA(_multas && _multas[4]), _sTotN = _nA(_sumarios && _sumarios[4]);
+            var _actasData = _serie(_actasA, _aTotN);
+            var _multasData = _serie(_multasA, _mTotN);
+            var _sumasData = _serie(_sumasA, _sTotN);
+            var _e1Max = Math.max.apply(null, _actasData.concat(_multasData, _sumasData).concat([1])) * 1.15;
+            window._buquesCharts.evolucion = new Chart(e1, {
+              type: "bar",
+              data: { labels: ["2010-2023", "2024", "2025", "2026"], datasets: [
+                { label: "Actas realizadas", data: _actasData, backgroundColor: "rgba(29,111,164,0.75)", borderRadius: 2 },
+                { label: "Multas cobradas", data: _multasData, backgroundColor: "rgba(34,197,94,0.75)", borderRadius: 2 },
+                { label: "Sumarios s/cobrar", data: _sumasData, backgroundColor: "rgba(220,38,38,0.75)", borderRadius: 2 }
+              ] },
+              options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true }, tooltip: { enabled: true }, datalabels: { enabled: true, color: "#333333", font: { weight: "bold" }, anchor: "end", align: "top", offset: 4, clamp: true } }, scales: { x: { grid: { display: false } }, y: { beginAtZero: true, max: _e1Max } } }
+            });
+          }
+          var e2 = document.getElementById(_c2);
+          if (e2) try {
+            var _rTotNum = parseFloat(String(_rTot||"0").replace(/[$.]/g,"").replace(",",".")) || 0;
+            var _recA = (_recaud || []).slice(0,4).map(_nA);
+            var _recData = _serie(_recA, _rTotNum);
+            var _e2Max = Math.max.apply(null, _recData.concat([1])) * 1.15;
+            window._buquesCharts.recaudacion = new Chart(e2, {type:"bar", data:{labels:["2010-2023","2024","2025","2026"], datasets:[{label:"Recaudacion",data:_recData,backgroundColor:"rgba(200,151,42,0.8)",borderRadius:2}]}, options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},datalabels:{enabled:true,color:"#1a1a1a",font:{weight:"bold"},anchor:"end",align:"top",offset:4,clamp:true,formatter:function(v){return Number(v||0).toLocaleString("es-AR");}}},scales:{y:{beginAtZero:true,max:_e2Max,grid:{color:"rgba(0,0,0,0.05)"},ticks:{font:{size:12}}},x:{grid:{display:false},ticks:{font:{size:12}}}}}});
+          } catch (e2Err) { console.error("Error creating buques chart e2:", e2Err); }
+          var e3 = document.getElementById(_c3);
+          if (e3) try {
+            window._buquesCharts.cobrado = new Chart(e3, {type:"doughnut", data:{datasets:[{data:[_efecto,100-(_efecto||0)],backgroundColor:["#1a9560","#edf2f7"],borderWidth:0,cutout:"65%"}]}, options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{enabled:false}}}});
+          } catch (e3Err) { console.error("Error creating buques chart e3:", e3Err); }
+          var e5 = document.getElementById(_c5);
+          if (e5) try {
+            var _anioLabels = _bbAnioEntries.map(function(e){ return e[0]; });
+            var _anioData = _bbAnioEntries.map(function(e){ return e[1]; });
+            var _anioColores = _bbAnioEntries.map(function(e){ return _getAnioColor(e[0]); });
+            var _e5Max = Math.max.apply(null, _anioData.concat([1])) * 1.15;
+            window._buquesCharts = window._buquesCharts || {};
+            window._buquesCharts.actasAnio = new Chart(e5, {
+              type: "bar",
+              data: { labels: _anioLabels, datasets: [{ label: "Actas", data: _anioData, backgroundColor: _anioColores, borderRadius: 4 }] },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: { y: { duration: 1200, from: 0, easing: "easeOutQuart" } },
+                plugins: { legend: { display: false }, datalabels: { enabled: true, color: "#333333", font: { weight: "bold" }, anchor: "end", align: "top", offset: 4, clamp: true } },
+                scales: {
+                  y: { beginAtZero: true, max: _e5Max, grid: { color: "rgba(0,0,0,0.05)" }, ticks: { font: { size: 12 } } },
+                  x: { grid: { display: false }, ticks: { font: { size: 12 } } }
+                }
+              }
+            });
+          } catch (e5Err) { console.error("Error creating buques chart e5:", e5Err); }
+          var e6 = document.getElementById(_c6);
+          if (e6) try {
+            var _hLabels = _bbAllBands.slice(0,10);
+            var _hData = _hLabels.map(function(b){ return _bbPorBandera[b]; });
+            var _hColors = _bbColors.slice(0, _hLabels.length);
+            var _e6Max = Math.max.apply(null, _hData.concat([1])) * 1.15;
+            window._buquesCharts = window._buquesCharts || {};
+            window._buquesCharts.topBanderas = new Chart(e6, {
+              type: "bar",
+              data: { labels: _hLabels, datasets: [{ label: "Actas", data: _hData, backgroundColor: _hColors, borderRadius: 4 }] },
+              options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: { x: { duration: 1200, from: 0, easing: "easeOutQuart" } },
+                plugins: { legend: { display: false }, datalabels: { enabled: true, color: "#333333", font: { weight: "bold" }, anchor: "end", align: "end", offset: 4, clamp: true } },
+                scales: {
+                  x: { beginAtZero: true, max: _e6Max, grid: { color: "rgba(0,0,0,0.05)" }, ticks: { font: { size: 11 } } },
+                  y: { grid: { display: false }, ticks: { font: { size: 11, weight: "bold" } } }
+                }
+              }
+            });
+          } catch (e6Err) { console.error("Error creating buques chart e6:", e6Err); }
+          if (_solRes) {
+            var _solColors = ["#1d6fa4","#dc2626","#f59e0b","#16a34a","#7c3aed","#ea580c","#0891b2","#be185d","#4f46e5","#64748b"];
+            var e7 = document.getElementById(_c7);
+            if (e7 && _solRes.banderas && _solRes.banderas.length) try {
+              var _sb = _solRes.banderas.slice(0, 10);
+              var _e7Max = Math.max.apply(null, _sb.map(function(x){ return x.c || 0; }).concat([1])) * 1.15;
+              window._buquesCharts.solBanderas = new Chart(e7, {
+                type: "bar",
+                data: { labels: _sb.map(function(x){ return x.n; }), datasets: [{ label: "Solicitudes", data: _sb.map(function(x){ return x.c; }), backgroundColor: _solColors.slice(0, _sb.length), borderRadius: 4 }] },
+                options: {
+                  indexAxis: "y",
+                  responsive: true,
+                  maintainAspectRatio: false,
+                  animation: { x: { duration: 1200, from: 0, easing: "easeOutQuart" } },
+                  plugins: { legend: { display: false }, datalabels: { enabled: true, color: "#333333", font: { weight: "bold" }, anchor: "end", align: "end", offset: 4, clamp: true } },
+                  scales: {
+                    x: { beginAtZero: true, max: _e7Max, grid: { color: "rgba(0,0,0,0.05)" }, ticks: { font: { size: 11 } } },
+                    y: { grid: { display: false }, ticks: { font: { size: 11, weight: "bold" } } }
+                  }
+                }
+              });
+            } catch (e7Err) { console.error("Error creating buques chart e7:", e7Err); }
+            var e8 = document.getElementById(_c8);
+            if (e8 && _solRes.tipos && _solRes.tipos.length) try {
+              var _st = _solRes.tipos.slice(0, 10);
+              var _e8Max = Math.max.apply(null, _st.map(function(x){ return x.c || 0; }).concat([1])) * 1.15;
+              window._buquesCharts.solTipos = new Chart(e8, {
+                type: "bar",
+                data: { labels: _st.map(function(x){ return x.n; }), datasets: [{ label: "Solicitudes", data: _st.map(function(x){ return x.c; }), backgroundColor: "#16a34a", borderRadius: 4 }] },
+                options: {
+                  responsive: true,
+                  maintainAspectRatio: false,
+                  animation: { y: { duration: 1200, from: 0, easing: "easeOutQuart" } },
+                  plugins: { legend: { display: false }, datalabels: { enabled: true, color: "#333333", font: { weight: "bold" }, anchor: "end", align: "top", offset: 4, clamp: true } },
+                  scales: {
+                    x: { grid: { display: false }, ticks: { font: { size: 10 }, autoSkip: true, maxRotation: 45, minRotation: 0 } },
+                    y: { beginAtZero: true, max: _e8Max, grid: { color: "rgba(0,0,0,0.05)" }, ticks: { font: { size: 10 } } }
+                  }
+                }
+              });
+            } catch (e8Err) { console.error("Error creating buques chart e8:", e8Err); }
+          }
+        } catch(e) { console.error("Error creating buques charts:", e); }
+      }, 150);
     return h;
   }
 
@@ -7304,6 +7488,7 @@ function filtrarPartes(){
   if(!q){mostrarHome();return;}
   const resultados=[];
   datosGlobales.secciones.forEach(sec=>{
+    if (sec.id === "SOLICITUDES") return; // resumen de datos: no se busca
     (sec.filas||[]).forEach(f=>{
       if(!f) return;
       if(JSON.stringify(f).toUpperCase().includes(q)) resultados.push({sec:sec.titulo,secId:sec.id,f});
@@ -7397,7 +7582,7 @@ function renderizarVistaCompleta(){
   if (tt4) tt4.textContent = "Vista completa";
   if (ts4) ts4.textContent = datosGlobales.fecha || "";
   document.getElementById("dash-btn-wrap").innerHTML = '<button class="tb-btn outline" onclick="toggleBriefing()">🖥️ Pantalla completa</button>';
-  const ignorar = ["SEAV","SERS","SBGC","BUQUES_BANDERA","MDA_SIBI"];
+  const ignorar = ["SEAV","SERS","SBGC","BUQUES_BANDERA","MDA_SIBI","SOLICITUDES"];
   let html = "";
   console.log("Vista general - secciones:", datosGlobales.secciones.map(s => s.id + "(" + (s.filas||[]).length + " filas)"));
   const _secsOrdenadas = datosGlobales.secciones.slice().sort(function(a, b) {
