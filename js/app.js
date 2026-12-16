@@ -764,7 +764,7 @@ const puertosCoords = {
   BCAM:[-44.8008695,-65.715702],RGAL:[-51.6150533,-69.2159367],LARG:[-50.3037512,-72.3057638],
   USHU:[-54.8051392,-68.2986013],RECA: [-35.09, -55.865], OLVA:[-46.4407159,-67.5153727],
   RGRA:[-53.7944709,-67.6874973],SFER: [-34.4290221,-58.5595956], ALVE:[-29.112778, -56.555278],
-  MCAS:[-30.251944, -57.622222], ALPO:[-27.570277777778, -54.681111111111], SOBR:[-27.298055555556, -54.195555555556],
+  MCAS:[-30.251944, -57.622222], ALPO:[-27.570277777778, -54.681111111111], SOBR:[-27.298055555556, -54.195555555556], MANI: [-27.1075, -55.51861111111111],
 };
 const puertosNombres = {
   POSA:"Posadas",IGUA:"Iguazú",PILC:"Pilcomayo",BOUV:"Bouvier",FORM:"Formosa",
@@ -783,7 +783,7 @@ const puertosNombres = {
   CRIV:"Comodoro Rivadavia",CORD:"Caleta Córdoba",SJUL:"San Julián",
   BCAM:"Bahía Camarones",RGAL:"Río Gallegos",LARG:"Lago Argentino",
   USHU:"Ushuaia",OLVA:"Caleta Olivia",RGRA:"Río Grande", RECA: "Pontón Recalada", SFER: "San Fernando", 
-  ALVE: "Alvear", MCAS: "Monte Caseros", ALPO: "Alba Posse", SOBR: "El Soberbio"
+  ALVE: "Alvear", MCAS: "Monte Caseros", ALPO: "Alba Posse", SOBR: "El Soberbio", MANI: "Puerto Maní"
 };
 function initPuertosMap(containerId, closedCodes, portFilas) {
   const el = document.getElementById(containerId);
@@ -4290,7 +4290,7 @@ function renderSeccion(sec) {
         } else {
           imgViewerHtml=`<div style="font-size:12px;color:var(--text-lt);margin-top:6px;font-style:italic">📷 Sin imagen cargada aún</div>`;
         }
-        const uploaderHtml=(!cerrado&&puedeCargar)?`
+        const uploaderHtml=(puedeCargar)?`
           <button class="btn-operador ${pinVerificado?'autenticado':''}" id="btnop-${id}" onclick="abrirUploader('${id}','${fila}','${hojaId}')">
             ${pinVerificado?'✅ Operador activo — Cargar imagen':'🔒 Cargar imagen (operador)'}
           </button>
