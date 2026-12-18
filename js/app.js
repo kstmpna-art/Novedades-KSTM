@@ -3802,6 +3802,35 @@ function bbFiltrar() {
   }
 }
 
+/* ── PIR 95: KPIs y filtro interactivo ─────────────────────────── */
+/* Estado (columna F): detecta "EVACUACIÓN"/"ALERTA" (sin importar acentos) */
+function pir95EstadoFila(row) {
+  var v = String((row && row[5]) || "").toUpperCase();
+  if (v.indexOf("EVACUACI") >= 0) return "EVACUACION";
+  if (v.indexOf("ALERTA") >= 0) return "ALERTA";
+  return null;
+}
+/* Tendencia (columna E): valor tipo "724 C" → última letra C / E / B */
+function pir95TendenciaFila(row) {
+  var m = String((row && row[4]) || "").trim().toUpperCase().match(/([CEB])\s*$/);
+  return m ? m[1] : null;
+}
+/* ¿La fila pasa el filtro activo? */
+function pir95FilaPasa(row, filtro) {
+  if (!filtro) return true;
+  if (filtro === "ALERTA" || filtro === "EVACUACION") return pir95EstadoFila(row) === filtro;
+  return pir95TendenciaFila(row) === filtro;
+}
+/* Click en un KPI: alterna el filtro y repinta la vista actual */
+function pir95Filtrar(tipo) {
+  window._pir95Filtro = (window._pir95Filtro === tipo) ? null : tipo;
+  if (window._vistaGeneralActiva) { renderizarVistaCompleta(); return; }
+  var sec = (typeof datosGlobales !== "undefined" && datosGlobales)
+    ? datosGlobales.secciones.find(function(s){ return s.id === "PIR_95"; }) : null;
+  var visor = document.getElementById("visor");
+  if (sec && visor) visor.innerHTML = renderSeccion(sec);
+}
+
 /* ================================================================
    RENDER SECCIÓN
 =============================================================== */
@@ -5207,6 +5236,70 @@ function renderSeccion(sec) {
     const pirOther = filas.filter(f => f && f.tipo !== "pir95");
     let h = pirOther.length ? renderFilasGenericas(pirOther) : "";
     if (!pirItems.length) return h || `<div class="empty">Sin datos PIR 95.</div>`;
+
+    // ── KPIs: estado (col F) y tendencia de altura (col E) ──
+    const _filtro = window._pir95Filtro || null;
+    let kAlerta = 0, kEvac = 0, kC = 0, kE = 0, kB = 0;
+    pirItems.forEach(item => (item.tabla1 || []).forEach(row => {
+      const est = pir95EstadoFila(row);
+      if (est === "EVACUACION") kEvac++;
+      else if (est === "ALERTA") kAlerta++;
+      const t = pir95TendenciaFila(row);
+      if (t === "C") kC++;
+      else if (t === "E") kE++;
+      else if (t === "B") kB++;
+    }));
+    const _kpiCard = (key, val, label, bg, fg, extraStyle) => {
+      const on = _filtro === key;
+      const dim = _filtro && !on;
+      return `<div class="pir95-kpi" onclick="pir95Filtrar('${key}')" title="Clic para filtrar la tabla" style="flex:1;min-width:88px;${extraStyle || ""}text-align:center;padding:10px 6px;border-radius:8px;cursor:pointer;transition:all .15s;background:${bg};color:${fg};opacity:${dim ? 0.4 : 1};border:2px solid ${on ? '#0f172a' : 'transparent'};box-shadow:${on ? '0 4px 12px rgba(0,0,0,.25)' : '0 1px 3px rgba(0,0,0,.08)'}">
+        <div style="font-size:26px;font-weight:800;line-height:1">${val}</div>
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;margin-top:3px">${label}</div>
+      </div>`;
+    };
+    /* Íconos estilo "flecha bloque" (punta ancha, tallo grueso, esquinas
+       redondeadas con stroke-linejoin:round) DENTRO de un círculo badge.
+       circleBg = fondo del círculo · iconColor = color del ícono */
+    const _svgKpi = (tipo, circleBg, iconColor) => {
+      const circle = `display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;line-height:1;border-radius:50%;background:${circleBg};vertical-align:middle;margin-right:5px;flex-shrink:0`;
+      const attrs = `viewBox="0 0 100 100" width="14" height="14" aria-hidden="true"`;
+      let inner;
+      if (tipo === "up" || tipo === "down") {
+        const pts = tipo === "up"
+          ? "50,18 18,52 37,52 37,82 63,82 63,52 82,52"
+          : "50,82 18,48 37,48 37,18 63,18 63,48 82,48";
+        inner = `<polygon points="${pts}" fill="${iconColor}" stroke="${iconColor}" stroke-width="12" stroke-linejoin="round"/>`;
+      } else if (tipo === "alert") {
+        /* triángulo de advertencia con "!" en knockout (color del círculo) */
+        inner = `<path d="M50 18 L86 80 L14 80 Z" fill="${iconColor}" stroke="${iconColor}" stroke-width="7" stroke-linejoin="round"/><rect x="45" y="40" width="10" height="24" rx="5" fill="${circleBg}"/><circle cx="50" cy="72" r="6" fill="${circleBg}"/>`;
+      } else if (tipo === "evac") {
+        /* sirena de alarma: rayos + domo + base */
+        inner = `<path d="M30 32 L21 20 M50 26 L50 11 M70 32 L79 20" stroke="${iconColor}" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M22 74 A28 28 0 0 1 78 74 Z" fill="${iconColor}"/><rect x="14" y="74" width="72" height="12" rx="6" fill="${iconColor}"/>`;
+      } else {
+        /* "eq": signo igual con dos barras redondeadas */
+        inner = `<rect x="18" y="31" width="64" height="14" rx="7" fill="${iconColor}"/><rect x="18" y="53" width="64" height="14" rx="7" fill="${iconColor}"/>`;
+      }
+      return `<span style="${circle}"><svg ${attrs}>${inner}</svg></span>`;
+    };
+    /* Fila 1: Alerta y Evacuación — centradas */
+    h += `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:8px">`;
+    h += _kpiCard("ALERTA", kAlerta, `${_svgKpi("alert", "#fff", "#a16207")} Alerta`, "#facc15", "#111", "flex:0 1 200px;");
+    h += _kpiCard("EVACUACION", kEvac, `${_svgKpi("evac", "#fff", "#dc2626")} Evacuación`, "#dc2626", "#fff", "flex:0 1 200px;");
+    h += `</div>`;
+    /* Fila 2: tendencia de la altura (C / E / B) */
+    h += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">`;
+    h += _kpiCard("C", kC, `${_svgKpi("up", "#fff", "#f97316")} Crece (C)`, "#f97316", "#fff");
+    h += _kpiCard("E", kE, `${_svgKpi("eq", "#fff", "#3b82f6")} Estacionado (E)`, "#3b82f6", "#fff");
+    h += _kpiCard("B", kB, `${_svgKpi("down", "#fff", "#22c55e")} Baja (B)`, "#22c55e", "#fff");
+    h += `</div>`;
+    if (_filtro) {
+      const _lbl = { ALERTA: `${_svgKpi("alert", "#facc15", "#111")} Alerta`, EVACUACION: `${_svgKpi("evac", "#dc2626", "#fff")} Evacuación`, C: `${_svgKpi("up", "#f97316", "#fff")} Crece (C)`, E: `${_svgKpi("eq", "#3b82f6", "#fff")} Estacionado (E)`, B: `${_svgKpi("down", "#22c55e", "#fff")} Baja (B)` }[_filtro] || _filtro;
+      h += `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;padding:8px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:12px;color:#1e3a5f;font-weight:600">
+        🔍 Mostrando solo: <b>${_lbl}</b>
+        <button onclick="pir95Filtrar('${_filtro}')" style="margin-left:auto;border:1px solid #93c5fd;background:#fff;color:#1d4ed8;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:11px;font-weight:700">✕ Limpiar filtro</button>
+      </div>`;
+    }
+
     pirItems.forEach(item => {
       const t1 = item.tabla1 || [];
       const t2 = item.tabla2 || [];
@@ -5216,6 +5309,7 @@ function renderSeccion(sec) {
       const title2 = item.tabla2Title || "";
       // Tabla 1
       if (t1.length) {
+        const t1v = _filtro ? t1.filter(r => pir95FilaPasa(r, _filtro)) : t1;
         h += `<div class="tbl-wrap"><table class="pna-table">`;
         if (title1) h += `<tr><th colspan="${h1.length}" style="background:var(--blue);color:#fff">${esc(title1)}</th></tr>`;
         if (h1.length) {
@@ -5223,7 +5317,8 @@ function renderSeccion(sec) {
           h1.forEach(th => { h += `<th style="background:var(--blue-lt);color:#fff">${esc(th)}</th>`; });
           h += `</tr>`;
         }
-        t1.forEach(row => {
+        if (!t1v.length) h += `<tr><td colspan="${h1.length || 6}" style="text-align:center;font-style:italic;color:var(--text-lt);padding:14px">Sin filas que coincidan con el filtro.</td></tr>`;
+        t1v.forEach(row => {
           h += `<tr>`;
           row.forEach((c,i) => {
             var estilo = i === 0 ? 'font-weight:700;text-align:left' : '';
